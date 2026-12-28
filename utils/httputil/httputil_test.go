@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -447,4 +448,43 @@ func TestSendRetryClosesDiscardedResponseBodies(t *testing.T) {
 	require.True(bodies[0].closed)
 	require.True(bodies[1].closed)
 	require.False(bodies[2].closed)
+}
+
+func TestSendRetryResendsRequestBody(t *testing.T) {
+	for name, tt := range map[string]struct {
+		giveResp *http.Response
+		giveErr  error
+	}{
+		"after a 5XX response":  {giveResp: newResponse(503)},
+		"after a network error": {giveErr: errors.New("some network error")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			transport := mockhttputil.NewMockRoundTripper(ctrl)
+
+			var bodies []string
+			readBody := func(req *http.Request) {
+				b, err := io.ReadAll(req.Body)
+				require.NoError(err)
+				bodies = append(bodies, string(b))
+			}
+			gomock.InOrder(
+				transport.EXPECT().RoundTrip(gomock.Any()).
+					Do(readBody).Return(tt.giveResp, tt.giveErr),
+				transport.EXPECT().RoundTrip(gomock.Any()).
+					Do(readBody).Return(newResponse(200), nil))
+
+			_, err := Post(
+				_testURL,
+				SendBody(strings.NewReader("some body")),
+				SendRetry(RetryBackoff(backoff.WithMaxRetries(backoff.NewConstantBackOff(0), 1))),
+				SendTransport(transport))
+			require.NoError(err)
+			require.Equal([]string{"some body", "some body"}, bodies)
+		})
+	}
 }

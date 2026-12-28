@@ -365,6 +365,14 @@ func Send(method, rawurl string, options ...SendOption) (*http.Response, error) 
 				// and read goroutines leak.
 				closers.Close(resp.Body)
 			}
+			if req.GetBody != nil {
+				// The previous attempt may have consumed the body.
+				body, err := req.GetBody()
+				if err != nil {
+					return nil, fmt.Errorf("get request body: %s", err)
+				}
+				req.Body = body
+			}
 			time.Sleep(d)
 			continue
 		}
