@@ -15,6 +15,7 @@ package piecerequest
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -190,14 +191,9 @@ func (m *Manager) ClearPeer(peerID core.PeerID) {
 	delete(m.requestsByPeer, peerID)
 
 	for i, rs := range m.requests {
-		for j, r := range rs {
-			if r.PeerID == peerID {
-				// Eject request.
-				rs[j] = rs[len(rs)-1]
-				m.requests[i] = rs[:len(rs)-1]
-				break
-			}
-		}
+		m.requests[i] = slices.DeleteFunc(rs, func(r *Request) bool {
+			return r.PeerID == peerID
+		})
 	}
 }
 

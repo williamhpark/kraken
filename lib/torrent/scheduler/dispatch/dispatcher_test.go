@@ -252,6 +252,53 @@ func TestDispatcherResendFailedPieceRequests(t *testing.T) {
 	}, numRequestsPerPiece(p3.messages))
 }
 
+func TestDispatcherReassignsPiecesOfRemovedPeer(t *testing.T) {
+	tests := []struct {
+		desc   string
+		repeat bool
+	}{
+		{"requested once", false},
+		{"requested again after expiring", true},
+	}
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			require := require.New(t)
+
+			clk := clock.NewMock()
+
+			torrent, cleanup := agentstorage.TorrentFixture(core.SizedBlobFixture(5, 1).MetaInfo)
+			defer cleanup()
+
+			d := testDispatcher(Config{}, clk, torrent)
+
+			all := func() *bitset.BitSet { return bitsetutil.FromBools(true, true, true, true, true) }
+
+			origin, err := d.addPeer(core.PeerIDFixture(), true, all(), newMockMessages())
+			require.NoError(err)
+			_, err = d.maybeRequestMorePieces(origin)
+			require.NoError(err)
+			require.Len(numRequestsPerPiece(origin.messages), 5)
+
+			if test.repeat {
+				clk.Add(d.pieceRequestTimeout + 1)
+				_, err = d.maybeRequestMorePieces(origin)
+				require.NoError(err)
+			}
+
+			// Every piece is pending under origin, so idle has nothing to request.
+			idle, err := d.addPeer(core.PeerIDFixture(), false, all(), newMockMessages())
+			require.NoError(err)
+			_, err = d.maybeRequestMorePieces(idle)
+			require.NoError(err)
+			require.Empty(numRequestsPerPiece(idle.messages))
+
+			require.NoError(d.removePeer(origin))
+
+			require.Len(numRequestsPerPiece(idle.messages), d.config.AgentPipelineLimit)
+		})
+	}
+}
+
 func TestDispatcherSendErrorsMarksPieceRequestsUnsent(t *testing.T) {
 	require := require.New(t)
 

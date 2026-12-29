@@ -325,6 +325,51 @@ func TestManagerClearPeerWhenAllowedDuplicates(t *testing.T) {
 	require.Equal([]int{0, 1}, m.PendingPieces(p2))
 }
 
+func TestManagerClearPeerClearsRepeatedRequests(t *testing.T) {
+	tests := []struct {
+		desc string
+		fail func(*Manager, *clock.Mock, core.PeerID)
+	}{
+		{
+			"expired",
+			func(m *Manager, clk *clock.Mock, p core.PeerID) { clk.Add(m.timeout + 1) },
+		}, {
+			"unsent",
+			func(m *Manager, clk *clock.Mock, p core.PeerID) { m.MarkUnsent(p, 0) },
+		}, {
+			"invalid",
+			func(m *Manager, clk *clock.Mock, p core.PeerID) { m.MarkInvalid(p, 0) },
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			require := require.New(t)
+
+			clk := clock.NewMock()
+			m := newManager(clk, 5*time.Second, DefaultPolicy, 1)
+
+			p1 := core.PeerIDFixture()
+			p2 := core.PeerIDFixture()
+
+			reserve := func(p core.PeerID) []int {
+				pieces, err := m.ReservePieces(p, false, bitsetutil.FromBools(true),
+					countsFromInts(0), false)
+				require.NoError(err)
+				return pieces
+			}
+
+			require.Equal([]int{0}, reserve(p1))
+			test.fail(m, clk, p1)
+			require.Equal([]int{0}, reserve(p1))
+
+			m.ClearPeer(p1)
+
+			require.Empty(m.GetFailedRequests())
+			require.Equal([]int{0}, reserve(p2))
+		})
+	}
+}
+
 func TestManagerMarkStatusWhenAllowedDuplicates(t *testing.T) {
 	tests := []struct {
 		desc string
