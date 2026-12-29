@@ -293,6 +293,24 @@ func (d *Dispatcher) removePeer(p *peer) error {
 	for _, i := range p.bitfield.GetAllSet() {
 		d.numPeersByPiece.Decrement(int(i))
 	}
+
+	select {
+	case <-d.pendingPiecesDone:
+		return nil
+	default:
+	}
+
+	// Idle peers only request pieces when prompted.
+	d.peers.Range(func(k, v interface{}) bool {
+		other, ok := v.(*peer)
+		if !ok {
+			panic(fmt.Sprintf("dispatcher: stored value is not *peer: %T", v))
+		}
+		if _, err := d.maybeRequestMorePieces(other); err != nil {
+			d.log("peer", other).Errorf("Error requesting more pieces: %s", err)
+		}
+		return true
+	})
 	return nil
 }
 
