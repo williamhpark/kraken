@@ -107,3 +107,41 @@ func TestStateSync(t *testing.T) {
 
 	require.Equal(stringset.New(addr1), s.getHealthy())
 }
+
+func TestStateSyncTreatsReturningHostAsNew(t *testing.T) {
+	config := FilterConfig{Fails: 2, Passes: 2}
+
+	addr1 := "foo:80"
+	addr2 := "bar:80"
+
+	tests := []struct {
+		desc string
+		run  func(*state)
+	}{
+		{"healthy when removed", func(s *state) {}},
+		{"failing when removed", func(s *state) { s.failed(addr1) }},
+		{"unhealthy when removed", func(s *state) {
+			s.failed(addr1)
+			s.failed(addr1)
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			require := require.New(t)
+
+			s := newState(config)
+			s.sync(stringset.New(addr1, addr2))
+			test.run(s)
+
+			s.sync(stringset.New(addr2))
+			require.Equal(stringset.New(addr2), s.getHealthy())
+
+			s.sync(stringset.New(addr1, addr2))
+			require.Equal(stringset.New(addr1, addr2), s.getHealthy())
+
+			// Failures from before the removal are forgotten.
+			s.failed(addr1)
+			require.Equal(stringset.New(addr1, addr2), s.getHealthy())
+		})
+	}
+}
